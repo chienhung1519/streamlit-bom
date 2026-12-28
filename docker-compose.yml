@@ -1,0 +1,24 @@
+services:
+  streamlit-bom:
+    build: .
+    container_name: streamlit-bom
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+
+  # 給其他專案查詢用，沒有登入驗證，所以不設定 ports，只有 bom-net 內的容器連得到
+  bom-api:
+    build: .
+    container_name: bom-api
+    command: ["uvicorn", "api:app", "--app-dir", "/app", "--host", "0.0.0.0", "--port", "8000"]
+    volumes:
+      - ./data:/data:ro
+    networks:
+      - bom-net
+    restart: unless-stopped
+
+networks:
+  bom-net:
+    name: bom-net

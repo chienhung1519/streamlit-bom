@@ -1,0 +1,5 @@
+.git
+data
+database.db
+metadata.json
+__pycache__

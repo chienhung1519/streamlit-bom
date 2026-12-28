@@ -5,6 +5,8 @@
 ```
 bom_manager/
 ├── app.py              # Streamlit 主程式
+├── cost_query.py       # 批次查詢成本的查詢邏輯
+├── api.py              # 給其他專案使用的查詢 API
 ├── requirements.txt    # 依賴套件
 ├── database.db         # (執行後自動產生)
 └── metadata.json       # (執行後自動產生)
@@ -37,6 +39,21 @@ streamlit run app.py
 * 預覽前 100 筆資料
 * 下載完整 Excel 報表
 
+### 批次查詢成本
+
+* 以 `ODM_PN`（預設）或 `MPN` 查詢，多行輸入，每行一個，同一行也可用 `/` `\` `,` `;` `|`、Tab 或空格分隔（資料庫中存在的完整料號不會被切開）
+* 每個料號輸出一筆：先取最新 Quarter，再取 Blended Unit Cost 最大者
+* `Dell Program` 為該料號在所有 Quarter 出現過的 `Project_Name`，以逗號合併
+* `Multi-source` 為 `Y` 表示該料號在任一 Quarter 是替代料（沒有成本：`EXT_COST` 為 0 或空白，或 `BLENDED_UNIT_COST` 空白），或同一個 BOM 項目裡有其他替代料
+* `EM_DM` 為該料號在輸出 Quarter 的值，同時有多種時以逗號合併
+* 下載 Excel 報表，找不到的料號列在第二個頁籤 `Not_Found`
+
+
+### 查詢 API（給其他專案使用）
+
+* `POST /latest-cost`，內容為 `{"key": "ODM_PN", "parts": ["料號1", "料號2"]}`，回傳欄位與批次查詢成本相同
+* Docker 中由 `bom-api` 容器提供，只有 `bom-net` 網路內的容器可用 `http://bom-api:8000` 連線
+* 本機執行：`uvicorn api:app --port 8000`
 
 ## 補充說明
 

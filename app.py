@@ -7,6 +7,8 @@ import io
 from datetime import datetime
 from pathlib import Path
 
+from cost_query import parse_part_numbers, query_latest_cost
+
 # =============================================================================
 # 設定
 # =============================================================================
@@ -727,7 +729,7 @@ def main():
     # 側邊欄選單
     page = st.sidebar.radio(
         "功能選擇",
-        ["上傳資料", "產生報表", "已上傳清單", "Plan to EM"],
+        ["上傳資料", "產生報表", "已上傳清單", "Plan to EM", "批次查詢成本"],
         index=0
     )
 
@@ -737,8 +739,10 @@ def main():
         report_page()
     elif page == "已上傳清單":
         uploaded_list_page()
-    else:
+    elif page == "Plan to EM":
         plan_to_em_page()
+    else:
+        batch_cost_page()
 
 
 def maintenance_page():
@@ -1418,6 +1422,101 @@ def plan_to_em_page():
             use_container_width=True,
             type="primary",
         )
+
+
+def batch_cost_page():
+    """批次查詢成本頁面"""
+    st.header("💰 批次查詢成本")
+
+    st.info("""
+    **使用說明：**
+    1. 選擇以 ODM_PN 或 MPN 查詢
+    2. 在下方文字框貼上清單，每行一個；同一行也可用 `/`、`\\`、`,`、`;`、`|`、Tab 或空格分隔多個料號（料號本身含有 `/`、`,` 或空格且存在於資料庫時，不會被切開）
+    3. 點擊「查詢」按鈕，每個料號輸出一筆：取最新 Quarter 的 Blended Unit Cost，同一 Quarter 有多筆時取金額最大
+    4. Dell Program 為該料號在所有 Quarter 出現過的 Project_Name
+    5. Multi-source 為 Y 表示該料號在任一 Quarter 是替代料（沒有成本：EXT_COST 為 0 或空白，或 Blended Unit Cost 空白），或同一個 BOM 項目裡有其他替代料
+    6. EM_DM 為該料號在輸出 Quarter 的值，同時有多種時以逗號合併
+    7. 若有料號在資料庫中找不到，會顯示於畫面上，並列在 Excel 的第二個頁籤（Not_Found）
+    """)
+
+    st.write("---")
+
+    # 結果存在 session_state，按下載後頁面重新執行時才不會消失
+    result_key = "batch_cost_result"
+
+    key_col = st.radio(
+        "查詢欄位",
+        ["ODM_PN", "MPN"],
+        horizontal=True,
+        on_change=lambda: st.session_state.pop(result_key, None),
+    )
+
+    key_input = st.text_area(
+        f"輸入 {key_col} 清單（每行一個，或用 / \\\\ , 分隔）",
+        height=200,
+        placeholder=f"請貼上 {key_col}，每行一個，例如：\nABC123\nDEF456\nGHI789",
+        key=f"batch_cost_input_{key_col}",
+    )
+
+    if st.button("🔍 查詢", type="primary", use_container_width=True):
+        st.session_state.pop(result_key, None)
+
+        if not key_input.strip():
+            st.warning(f"⚠️ 請輸入至少一個 {key_col}")
+            return
+
+        with st.spinner("查詢中..."):
+            keys = parse_part_numbers(key_input, key_col)
+            result_df = query_latest_cost(key_col, keys)
+
+        if not keys:
+            st.warning(f"⚠️ 請輸入至少一個 {key_col}")
+            return
+
+        found = set(result_df[key_col])
+        not_found = [k for k in keys if k not in found]
+
+        output = io.BytesIO()
+        # 關閉公式與網址轉換，避免使用者輸入的文字被 Excel 當成公式
+        options = {"strings_to_formulas": False, "strings_to_urls": False}
+        with pd.ExcelWriter(output, engine="xlsxwriter", engine_kwargs={"options": options}) as writer:
+            result_df.to_excel(writer, sheet_name="Batch_Cost", index=False)
+            pd.DataFrame({key_col: not_found}).to_excel(writer, sheet_name="Not_Found", index=False)
+
+        st.session_state[result_key] = {
+            "df": result_df,
+            "not_found": not_found,
+            "excel": output.getvalue(),
+            "filename": f"Batch_Cost_{key_col}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+        }
+
+    result = st.session_state.get(result_key)
+    if result is None:
+        return
+
+    st.write("---")
+
+    if result["not_found"]:
+        st.warning(
+            f"⚠️ 以下 {len(result['not_found'])} 個 {key_col} 在資料庫中找不到：\n\n"
+            + "\n".join(f"- `{k}`" for k in result["not_found"])
+        )
+
+    if result["df"].empty:
+        st.info("🔍 查無任何資料")
+    else:
+        multi_count = (result["df"]["Multi-source"] == "Y").sum()
+        st.subheader(f"📌 查詢結果（共 {len(result['df'])} 筆，其中 Multi-source {multi_count} 筆）")
+        st.dataframe(result["df"], use_container_width=True, hide_index=True)
+
+    st.download_button(
+        label="⬇️ 下載 Excel 報表",
+        data=result["excel"],
+        file_name=result["filename"],
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        use_container_width=True,
+        type="primary",
+    )
 
 
 # =============================================================================
